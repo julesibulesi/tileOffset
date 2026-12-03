@@ -1,0 +1,105 @@
+#! /Applications/Nuke17.1v3/Nuke17.1v3.app/Contents/MacOS/libnuke-17.1.3.dylib -nx
+version 17.1 v3
+Group {
+ name tileOffset
+ tile_color 0xad7ab6ff
+ addUserKnob {20 TileOffset}
+ addUserKnob {41 "Local GPU: " T BlinkScript2.gpuName}
+ addUserKnob {41 "Use GPU if Available" T BlinkScript2.useGPUIfAvailable}
+ addUserKnob {26 ""}
+ addUserKnob {20 begin l inputs n 1}
+ addUserKnob {41 src T BlinkScript2.TileOffsetKernel_src}
+ addUserKnob {26 ""}
+ addUserKnob {41 translate T Transform1.translate}
+ addUserKnob {41 rotate T Transform1.rotate}
+ addUserKnob {41 scale T Transform1.scale}
+ addUserKnob {41 skewX l "skew X" T Transform1.skewX}
+ addUserKnob {41 skewY l "skew Y" T Transform1.skewY}
+ addUserKnob {41 skew_order l "skew order" T Transform1.skew_order}
+ addUserKnob {41 center T Transform1.center}
+ addUserKnob {41 mirrorX T BlinkScript2.TileOffsetKernel_mirrorX}
+ addUserKnob {41 mirrorY T BlinkScript2.TileOffsetKernel_mirrorY}
+ addUserKnob {4 filterPulldown l filter M {"Impulse - fast" "Bilinear - fast" "Cubic - medium" "Simon - medium" "Rifman - medium" "Mitchell - medium" "Parzen - medium" "Lanczos3 - slow" "Lanczos4 - slow" "Sinc - slow" "" "" "" "" ""}}
+ filterPulldown "Bilinear - fast"
+ addUserKnob {41 clampOutput T BlinkScript2.TileOffsetKernel_clampOutput}
+ addUserKnob {26 ""}
+ addUserKnob {41 mbactive l "motion blur" T NoOp1.mbactive}
+ addUserKnob {41 scale_1 l "motion amount" T VectorBlur1.scale}
+ addUserKnob {26 ""}
+ addUserKnob {41 output T BlinkScript2.outputChannels}
+ addUserKnob {26 whodunit l "" +STARTLINE T "\n\nwraps pixels around to the opposite side of the screen. \nworks on the incoming bbox.\n\ntileOffset 1.0 - julian lojek"}
+}
+ Input {
+  inputs 0
+  name src
+  xpos 76
+  ypos 2
+ }
+set N6ef12800 [stack 0]
+ Transform {
+  scale {1 1}
+  skewX {0}
+  skew_order YX
+  center {960 540}
+  name Transform1
+  xpos 252
+  ypos 2
+ }
+ NoOp {
+  name NoOp1
+  xpos 252
+  ypos 26
+  addUserKnob {20 User}
+  addUserKnob {6 mbactive l "motion blur" +STARTLINE}
+ }
+ Dot {
+  name Dot1
+  xpos 286
+  ypos 135
+ }
+push $N6ef12800
+ BlinkScript {
+  recompileCount 3
+  ProgramGroup 1
+  KernelDescription "3 \"TileOffsetKernel\" iterate pixelWise 5289dfc35479a527b43d13373d189266552518994f6604cc6c0c62d29adb2d0c 2 \"src\" Read Random \"dst\" Write Point 10 \"translate\" Float 2 AAAAAAAAAAA= \"rotate\" Float 1 AAAAAA== \"scale\" Float 2 AACAPwAAgD8= \"skew\" Float 2 AAAAAAAAAAA= \"skewOrder\" Int 1 AAAAAA== \"center\" Float 2 AAAAAAAAAAA= \"mirrorX\" Bool 1 AA== \"mirrorY\" Bool 1 AA== \"filter\" Int 1 AgAAAA== \"clampOutput\" Bool 1 AQ== 10 \"translate\" 2 1 Default \"rotate\" 1 1 Default \"scale\" 2 1 Default \"skew\" 2 1 Default \"skewOrder\" 1 1 Default \"center\" 2 1 Default \"mirrorX\" 1 1 Default \"mirrorY\" 1 1 Default \"filter\" 1 1 Default \"clampOutput\" 1 1 Default 11 \"_x1\" Int 1 1 AAAAAA== \"_y1\" Int 1 1 AAAAAA== \"_w\" Int 1 1 AAAAAA== \"_h\" Int 1 1 AAAAAA== \"_i00\" Float 1 1 AAAAAA== \"_i01\" Float 1 1 AAAAAA== \"_i10\" Float 1 1 AAAAAA== \"_i11\" Float 1 1 AAAAAA== \"_B\" Float 1 1 AAAAAA== \"_C\" Float 1 1 AAAAAA== \"_R\" Int 1 1 AAAAAA=="
+  kernelSource "kernel TileOffsetKernel : ImageComputationKernel<ePixelWise>\n\{\n  Image<eRead, eAccessRandom, eEdgeNone> src;\n  Image<eWrite> dst;\n\nparam:\n  float2 translate;\n  float  rotate;      // degrees, counter-clockwise like Transform\n  float2 scale;\n  float2 skew;        // shear factors: x += skew.x * y, y += skew.y * x\n  int    skewOrder;   // 0 = XY, 1 = YX\n  float2 center;\n  bool   mirrorX;\n  bool   mirrorY;\n  int    filter;      // 0 Impulse, 1 Bilinear, 2 Cubic, 3 Simon, 4 Rifman,\n                      // 5 Mitchell, 6 Parzen, 7 Lanczos3, 8 Lanczos4, 9 Sinc\n  bool   clampOutput; // limit overshoot to the range of the nearest samples\n\nlocal:\n  int   _x1;\n  int   _y1;\n  int   _w;\n  int   _h;\n  float _i00;\n  float _i01;\n  float _i10;\n  float _i11;\n  float _B;\n  float _C;\n  int   _R;           // radius for windowed-sinc filters\n\n  void define()\n  \{\n    defineParam(translate,   \"translate\",   float2(0.0f, 0.0f));\n    defineParam(rotate,      \"rotate\",      0.0f);\n    defineParam(scale,       \"scale\",       float2(1.0f, 1.0f));\n    defineParam(skew,        \"skew\",        float2(0.0f, 0.0f));\n    defineParam(skewOrder,   \"skewOrder\",   0);\n    defineParam(center,      \"center\",      float2(0.0f, 0.0f));\n    defineParam(mirrorX,     \"mirrorX\",     false);\n    defineParam(mirrorY,     \"mirrorY\",     false);\n    defineParam(filter,      \"filter\",      2);\n    defineParam(clampOutput, \"clampOutput\", true);\n  \}\n\n  void init()\n  \{\n    _x1 = src.bounds.x1;\n    _y1 = src.bounds.y1;\n    _w  = src.bounds.x2 - src.bounds.x1;\n    _h  = src.bounds.y2 - src.bounds.y1;\n    if (_w < 1) _w = 1;\n    if (_h < 1) _h = 1;\n\n    _B = 0.0f;\n    _C = 0.5f;\n    if (filter == 3) \{ _B = 0.0f;      _C = 0.75f;     \}\n    if (filter == 4) \{ _B = 0.0f;      _C = 1.0f;      \}\n    if (filter == 5) \{ _B = 1.0f/3.0f; _C = 1.0f/3.0f; \}\n    if (filter == 6) \{ _B = 1.0f;      _C = 0.0f;      \}\n\n    _R = 3;\n    if (filter == 8) _R = 4;\n    if (filter == 9) _R = 5;\n\n    float a = rotate * 3.14159265f / 180.0f;\n    float c = cos(a);\n    float s = sin(a);\n\n    float k00, k01, k10, k11;\n    if (skewOrder == 0) \{\n      k00 = 1.0f;   k01 = skew.x;\n      k10 = skew.y; k11 = 1.0f + skew.x * skew.y;\n    \} else \{\n      k00 = 1.0f + skew.x * skew.y; k01 = skew.x;\n      k10 = skew.y;                 k11 = 1.0f;\n    \}\n\n    float m00 = k00 * scale.x;\n    float m01 = k01 * scale.y;\n    float m10 = k10 * scale.x;\n    float m11 = k11 * scale.y;\n\n    float a00 = c * m00 - s * m10;\n    float a01 = c * m01 - s * m11;\n    float a10 = s * m00 + c * m10;\n    float a11 = s * m01 + c * m11;\n\n    float det = a00 * a11 - a01 * a10;\n    if (fabs(det) < 0.0000001f) det = 0.0000001f;\n    float invDet = 1.0f / det;\n    _i00 =  a11 * invDet;\n    _i01 = -a01 * invDet;\n    _i10 = -a10 * invDet;\n    _i11 =  a00 * invDet;\n  \}\n\n  int wrapIndex(int i, int n, bool mirror)\n  \{\n    if (mirror) \{\n      int p = 2 * n;\n      int m = i % p;\n      if (m < 0) m += p;\n      return (m < n) ? m : (p - 1 - m);\n    \}\n    int m = i % n;\n    if (m < 0) m += n;\n    return m;\n  \}\n\n  SampleType(src) fetch(int ix, int iy)\n  \{\n    int u = wrapIndex(ix - _x1, _w, mirrorX) + _x1;\n    int v = wrapIndex(iy - _y1, _h, mirrorY) + _y1;\n    return src(u, v);\n  \}\n\n  float bcKernel(float x)\n  \{\n    x = fabs(x);\n    float x2 = x * x;\n    float x3 = x2 * x;\n    if (x < 1.0f) \{\n      return ((12.0f - 9.0f*_B - 6.0f*_C) * x3\n            + (-18.0f + 12.0f*_B + 6.0f*_C) * x2\n            + (6.0f - 2.0f*_B)) / 6.0f;\n    \}\n    if (x < 2.0f) \{\n      return ((-_B - 6.0f*_C) * x3\n            + (6.0f*_B + 30.0f*_C) * x2\n            + (-12.0f*_B - 48.0f*_C) * x\n            + (8.0f*_B + 24.0f*_C)) / 6.0f;\n    \}\n    return 0.0f;\n  \}\n\n  float4 bcWeights(float t)\n  \{\n    return float4(bcKernel(1.0f + t),\n                  bcKernel(t),\n                  bcKernel(1.0f - t),\n                  bcKernel(2.0f - t));\n  \}\n\n  // Lanczos-windowed sinc with radius _R\n  float lanczos(float x)\n  \{\n    x = fabs(x);\n    if (x < 0.00001f) return 1.0f;\n    float r = (float)_R;\n    if (x >= r) return 0.0f;\n    float px = 3.14159265f * x;\n    return r * sin(px) * sin(px / r) / (px * px);\n  \}\n\n  void process(int2 pos)\n  \{\n    float px = (float)pos.x + 0.5f - center.x - translate.x;\n    float py = (float)pos.y + 0.5f - center.y - translate.y;\n\n    float sx = _i00 * px + _i01 * py + center.x;\n    float sy = _i10 * px + _i11 * py + center.y;\n\n    if (filter == 0) \{\n      dst() = fetch((int)floor(sx), (int)floor(sy));\n    \}\n    else if (filter == 1) \{\n      float fx = sx - 0.5f;\n      float fy = sy - 0.5f;\n      int   x0 = (int)floor(fx);\n      int   y0 = (int)floor(fy);\n      float tx = fx - (float)x0;\n      float ty = fy - (float)y0;\n\n      SampleType(src) a = fetch(x0,     y0);\n      SampleType(src) b = fetch(x0 + 1, y0);\n      SampleType(src) c = fetch(x0,     y0 + 1);\n      SampleType(src) d = fetch(x0 + 1, y0 + 1);\n\n      dst() = (a * (1.0f - tx) + b * tx) * (1.0f - ty)\n            + (c * (1.0f - tx) + d * tx) * ty;\n    \}\n    else if (filter <= 6) \{\n      // Separable 4x4 cubic family\n      float fx = sx - 0.5f;\n      float fy = sy - 0.5f;\n      int   x0 = (int)floor(fx);\n      int   y0 = (int)floor(fy);\n      float tx = fx - (float)x0;\n      float ty = fy - (float)y0;\n\n      float4 wx = bcWeights(tx);\n      float4 wy = bcWeights(ty);\n\n      SampleType(src) result(0.0f);\n      SampleType(src) lo(1.0e30f);\n      SampleType(src) hi(-1.0e30f);\n\n      for (int j = 0; j < 4; j++) \{\n        SampleType(src) row(0.0f);\n        for (int i = 0; i < 4; i++) \{\n          SampleType(src) p = fetch(x0 - 1 + i, y0 - 1 + j);\n          row += p * wx\[i];\n          if (clampOutput && i >= 1 && i <= 2 && j >= 1 && j <= 2) \{\n            lo = min(lo, p);\n            hi = max(hi, p);\n          \}\n        \}\n        result += row * wy\[j];\n      \}\n\n      if (clampOutput) result = max(lo, min(hi, result));\n      dst() = result;\n    \}\n    else \{\n      // Windowed sinc: Lanczos3 (7), Lanczos4 (8), Sinc (9)\n      float fx = sx - 0.5f;\n      float fy = sy - 0.5f;\n      int   x0 = (int)floor(fx);\n      int   y0 = (int)floor(fy);\n      float tx = fx - (float)x0;\n      float ty = fy - (float)y0;\n\n      int n = 2 * _R;   // taps per axis, offsets (1-_R) .. _R from x0\n\n      // Weights and wrapped indices, computed once per axis (max 10 taps)\n      float wx\[10];\n      float wy\[10];\n      int   ux\[10];\n      int   vy\[10];\n      float sumX = 0.0f;\n      float sumY = 0.0f;\n\n      for (int k = 0; k < n; k++) \{\n        int o = k + 1 - _R;\n        wx\[k] = lanczos(tx - (float)o);\n        wy\[k] = lanczos(ty - (float)o);\n        sumX += wx\[k];\n        sumY += wy\[k];\n        ux\[k] = wrapIndex(x0 + o - _x1, _w, mirrorX) + _x1;\n        vy\[k] = wrapIndex(y0 + o - _y1, _h, mirrorY) + _y1;\n      \}\n\n      // Normalise so brightness doesn't pulse with subpixel position\n      float invX = 1.0f / sumX;\n      float invY = 1.0f / sumY;\n\n      SampleType(src) result(0.0f);\n      SampleType(src) lo(1.0e30f);\n      SampleType(src) hi(-1.0e30f);\n\n      for (int j = 0; j < n; j++) \{\n        SampleType(src) row(0.0f);\n        for (int i = 0; i < n; i++) \{\n          SampleType(src) p = src(ux\[i], vy\[j]);\n          row += p * (wx\[i] * invX);\n          // Inner 2x2 taps are at array indices _R-1 and _R\n          if (clampOutput && i >= _R - 1 && i <= _R && j >= _R - 1 && j <= _R) \{\n            lo = min(lo, p);\n            hi = max(hi, p);\n          \}\n        \}\n        result += row * (wy\[j] * invY);\n      \}\n\n      if (clampOutput) result = max(lo, min(hi, result));\n      dst() = result;\n    \}\n  \}\n\};\n"
+  rebuild ""
+  TileOffsetKernel_translate {{parent.Transform1.translate} {parent.Transform1.translate}}
+  TileOffsetKernel_rotate {{parent.Transform1.rotate}}
+  TileOffsetKernel_scale {{parent.Transform1.scale} {parent.Transform1.scale}}
+  TileOffsetKernel_skew {{parent.Transform1.skewX} {parent.Transform1.skewY}}
+  TileOffsetKernel_skewOrder {{Transform1.skew_order}}
+  TileOffsetKernel_center {{parent.Transform1.center} {parent.Transform1.center}}
+  TileOffsetKernel_mirrorX true
+  TileOffsetKernel_mirrorY true
+  TileOffsetKernel_filter {{parent.filterPulldown}}
+  TileOffsetKernel_clampOutput false
+  rebuild_finalise ""
+  name BlinkScript2
+  xpos 76
+  ypos 61
+ }
+ MotionBlur2D {
+  inputs 2
+  shutteroffset centred
+  name MotionBlur2D1
+  xpos 76
+  ypos 132
+  disable {{parent.NoOp1.mbactive?0:1}}
+ }
+ VectorBlur2 {
+  channels rgba
+  uv motion
+  scale 1
+  name VectorBlur1
+  note_font Verdana
+  xpos 76
+  ypos 156
+  disable {{parent.NoOp1.mbactive?0:1}}
+ }
+ Output {
+  name Output1
+  xpos 76
+  ypos 223
+ }
+end_group

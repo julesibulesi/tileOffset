@@ -1,0 +1,270 @@
+kernel TileOffsetKernel : ImageComputationKernel<ePixelWise>
+{
+  Image<eRead, eAccessRandom, eEdgeNone> src;
+  Image<eWrite> dst;
+
+param:
+  float2 translate;
+  float  rotate;      // degrees, counter-clockwise like Transform
+  float2 scale;
+  float2 skew;        // shear factors: x += skew.x * y, y += skew.y * x
+  int    skewOrder;   // 0 = XY, 1 = YX
+  float2 center;
+  bool   mirrorX;
+  bool   mirrorY;
+  int    filter;      // 0 Impulse, 1 Bilinear, 2 Cubic, 3 Simon, 4 Rifman,
+                      // 5 Mitchell, 6 Parzen, 7 Lanczos3, 8 Lanczos4, 9 Sinc
+  bool   clampOutput; // limit overshoot to the range of the nearest samples
+
+local:
+  int   _x1;
+  int   _y1;
+  int   _w;
+  int   _h;
+  float _i00;
+  float _i01;
+  float _i10;
+  float _i11;
+  float _B;
+  float _C;
+  int   _R;           // radius for windowed-sinc filters
+
+  void define()
+  {
+    defineParam(translate,   "translate",   float2(0.0f, 0.0f));
+    defineParam(rotate,      "rotate",      0.0f);
+    defineParam(scale,       "scale",       float2(1.0f, 1.0f));
+    defineParam(skew,        "skew",        float2(0.0f, 0.0f));
+    defineParam(skewOrder,   "skewOrder",   0);
+    defineParam(center,      "center",      float2(0.0f, 0.0f));
+    defineParam(mirrorX,     "mirrorX",     false);
+    defineParam(mirrorY,     "mirrorY",     false);
+    defineParam(filter,      "filter",      2);
+    defineParam(clampOutput, "clampOutput", true);
+  }
+
+  void init()
+  {
+    _x1 = src.bounds.x1;
+    _y1 = src.bounds.y1;
+    _w  = src.bounds.x2 - src.bounds.x1;
+    _h  = src.bounds.y2 - src.bounds.y1;
+    if (_w < 1) _w = 1;
+    if (_h < 1) _h = 1;
+
+    _B = 0.0f;
+    _C = 0.5f;
+    if (filter == 3) { _B = 0.0f;      _C = 0.75f;     }
+    if (filter == 4) { _B = 0.0f;      _C = 1.0f;      }
+    if (filter == 5) { _B = 1.0f/3.0f; _C = 1.0f/3.0f; }
+    if (filter == 6) { _B = 1.0f;      _C = 0.0f;      }
+
+    _R = 3;
+    if (filter == 8) _R = 4;
+    if (filter == 9) _R = 5;
+
+    float a = rotate * 3.14159265f / 180.0f;
+    float c = cos(a);
+    float s = sin(a);
+
+    float k00, k01, k10, k11;
+    if (skewOrder == 0) {
+      k00 = 1.0f;   k01 = skew.x;
+      k10 = skew.y; k11 = 1.0f + skew.x * skew.y;
+    } else {
+      k00 = 1.0f + skew.x * skew.y; k01 = skew.x;
+      k10 = skew.y;                 k11 = 1.0f;
+    }
+
+    float m00 = k00 * scale.x;
+    float m01 = k01 * scale.y;
+    float m10 = k10 * scale.x;
+    float m11 = k11 * scale.y;
+
+    float a00 = c * m00 - s * m10;
+    float a01 = c * m01 - s * m11;
+    float a10 = s * m00 + c * m10;
+    float a11 = s * m01 + c * m11;
+
+    float det = a00 * a11 - a01 * a10;
+    if (fabs(det) < 0.0000001f) det = 0.0000001f;
+    float invDet = 1.0f / det;
+    _i00 =  a11 * invDet;
+    _i01 = -a01 * invDet;
+    _i10 = -a10 * invDet;
+    _i11 =  a00 * invDet;
+  }
+
+  int wrapIndex(int i, int n, bool mirror)
+  {
+    if (mirror) {
+      int p = 2 * n;
+      int m = i % p;
+      if (m < 0) m += p;
+      return (m < n) ? m : (p - 1 - m);
+    }
+    int m = i % n;
+    if (m < 0) m += n;
+    return m;
+  }
+
+  SampleType(src) fetch(int ix, int iy)
+  {
+    int u = wrapIndex(ix - _x1, _w, mirrorX) + _x1;
+    int v = wrapIndex(iy - _y1, _h, mirrorY) + _y1;
+    return src(u, v);
+  }
+
+  float bcKernel(float x)
+  {
+    x = fabs(x);
+    float x2 = x * x;
+    float x3 = x2 * x;
+    if (x < 1.0f) {
+      return ((12.0f - 9.0f*_B - 6.0f*_C) * x3
+            + (-18.0f + 12.0f*_B + 6.0f*_C) * x2
+            + (6.0f - 2.0f*_B)) / 6.0f;
+    }
+    if (x < 2.0f) {
+      return ((-_B - 6.0f*_C) * x3
+            + (6.0f*_B + 30.0f*_C) * x2
+            + (-12.0f*_B - 48.0f*_C) * x
+            + (8.0f*_B + 24.0f*_C)) / 6.0f;
+    }
+    return 0.0f;
+  }
+
+  float4 bcWeights(float t)
+  {
+    return float4(bcKernel(1.0f + t),
+                  bcKernel(t),
+                  bcKernel(1.0f - t),
+                  bcKernel(2.0f - t));
+  }
+
+  // Lanczos-windowed sinc with radius _R
+  float lanczos(float x)
+  {
+    x = fabs(x);
+    if (x < 0.00001f) return 1.0f;
+    float r = (float)_R;
+    if (x >= r) return 0.0f;
+    float px = 3.14159265f * x;
+    return r * sin(px) * sin(px / r) / (px * px);
+  }
+
+  void process(int2 pos)
+  {
+    float px = (float)pos.x + 0.5f - center.x - translate.x;
+    float py = (float)pos.y + 0.5f - center.y - translate.y;
+
+    float sx = _i00 * px + _i01 * py + center.x;
+    float sy = _i10 * px + _i11 * py + center.y;
+
+    if (filter == 0) {
+      dst() = fetch((int)floor(sx), (int)floor(sy));
+    }
+    else if (filter == 1) {
+      float fx = sx - 0.5f;
+      float fy = sy - 0.5f;
+      int   x0 = (int)floor(fx);
+      int   y0 = (int)floor(fy);
+      float tx = fx - (float)x0;
+      float ty = fy - (float)y0;
+
+      SampleType(src) a = fetch(x0,     y0);
+      SampleType(src) b = fetch(x0 + 1, y0);
+      SampleType(src) c = fetch(x0,     y0 + 1);
+      SampleType(src) d = fetch(x0 + 1, y0 + 1);
+
+      dst() = (a * (1.0f - tx) + b * tx) * (1.0f - ty)
+            + (c * (1.0f - tx) + d * tx) * ty;
+    }
+    else if (filter <= 6) {
+      // Separable 4x4 cubic family
+      float fx = sx - 0.5f;
+      float fy = sy - 0.5f;
+      int   x0 = (int)floor(fx);
+      int   y0 = (int)floor(fy);
+      float tx = fx - (float)x0;
+      float ty = fy - (float)y0;
+
+      float4 wx = bcWeights(tx);
+      float4 wy = bcWeights(ty);
+
+      SampleType(src) result(0.0f);
+      SampleType(src) lo(1.0e30f);
+      SampleType(src) hi(-1.0e30f);
+
+      for (int j = 0; j < 4; j++) {
+        SampleType(src) row(0.0f);
+        for (int i = 0; i < 4; i++) {
+          SampleType(src) p = fetch(x0 - 1 + i, y0 - 1 + j);
+          row += p * wx[i];
+          if (clampOutput && i >= 1 && i <= 2 && j >= 1 && j <= 2) {
+            lo = min(lo, p);
+            hi = max(hi, p);
+          }
+        }
+        result += row * wy[j];
+      }
+
+      if (clampOutput) result = max(lo, min(hi, result));
+      dst() = result;
+    }
+    else {
+      // Windowed sinc: Lanczos3 (7), Lanczos4 (8), Sinc (9)
+      float fx = sx - 0.5f;
+      float fy = sy - 0.5f;
+      int   x0 = (int)floor(fx);
+      int   y0 = (int)floor(fy);
+      float tx = fx - (float)x0;
+      float ty = fy - (float)y0;
+
+      int n = 2 * _R;   // taps per axis, offsets (1-_R) .. _R from x0
+
+      // Weights and wrapped indices, computed once per axis (max 10 taps)
+      float wx[10];
+      float wy[10];
+      int   ux[10];
+      int   vy[10];
+      float sumX = 0.0f;
+      float sumY = 0.0f;
+
+      for (int k = 0; k < n; k++) {
+        int o = k + 1 - _R;
+        wx[k] = lanczos(tx - (float)o);
+        wy[k] = lanczos(ty - (float)o);
+        sumX += wx[k];
+        sumY += wy[k];
+        ux[k] = wrapIndex(x0 + o - _x1, _w, mirrorX) + _x1;
+        vy[k] = wrapIndex(y0 + o - _y1, _h, mirrorY) + _y1;
+      }
+
+      // Normalise so brightness doesn't pulse with subpixel position
+      float invX = 1.0f / sumX;
+      float invY = 1.0f / sumY;
+
+      SampleType(src) result(0.0f);
+      SampleType(src) lo(1.0e30f);
+      SampleType(src) hi(-1.0e30f);
+
+      for (int j = 0; j < n; j++) {
+        SampleType(src) row(0.0f);
+        for (int i = 0; i < n; i++) {
+          SampleType(src) p = src(ux[i], vy[j]);
+          row += p * (wx[i] * invX);
+          // Inner 2x2 taps are at array indices _R-1 and _R
+          if (clampOutput && i >= _R - 1 && i <= _R && j >= _R - 1 && j <= _R) {
+            lo = min(lo, p);
+            hi = max(hi, p);
+          }
+        }
+        result += row * (wy[j] * invY);
+      }
+
+      if (clampOutput) result = max(lo, min(hi, result));
+      dst() = result;
+    }
+  }
+};
